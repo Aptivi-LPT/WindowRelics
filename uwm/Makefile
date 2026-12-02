@@ -37,7 +37,7 @@
          DEPEND = $(DEPENDSRC)/makedepend
           IMAKE = $(IMAKESRC)/imake
             RGB = $(RGBSRC)/rgb
-         CFLAGS = $(CDEBUGFLAGS) $(INCLUDES) $(STD_DEFINES) $(DEFINES) -std=c89 -D_DEFAULT_SOURCE -g -fsanitize=address -fno-omit-frame-pointer
+         CFLAGS = $(CDEBUGFLAGS) $(INCLUDES) $(STD_DEFINES) $(DEFINES) -std=c89 -D_DEFAULT_SOURCE -g
       LINTFLAGS = $(LINTOPTS) $(INCLUDES) $(STD_DEFINES) $(DEFINES) -DLINT
         LDFLAGS = $(CDEBUGFLAGS) $(SYS_LIBRARIES) $(SYSAUX_LIBRARIES)
    INSTUIDFLAGS = -m 4755
@@ -118,7 +118,7 @@ all:: uwm
 
 uwm: $(OBJS)
 	$(RM) $@
-	$(CC) -o $@ $(OBJS) -lasan -lX11 $(LDFLAGS)
+	$(CC) -o $@ $(OBJS) -lX11 $(LDFLAGS)
 
 relink::
 	$(RM) $(PROGRAM)
