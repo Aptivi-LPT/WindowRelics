@@ -5,3 +5,4 @@ This is a project that collects the original, ancient window managers, and modif
 The current list of window managers (oldest to newest) is:
 
   * UWM: Ultrix Window Manager (X11R2), March 1988
+  * XWM: X Window System Window Manager (xwm) (X10R4), December 1986
