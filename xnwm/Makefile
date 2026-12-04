@@ -2,7 +2,7 @@
 
 INCLUDES= -I../include
 DESTDIR = /usr/bin
-CFLAGS = -O -std=c89 -D_DEFAULT_SOURCE -g -fsanitize=address -fno-omit-frame-pointer $(INCLUDES)
+CFLAGS = -O -std=c89 -D_DEFAULT_SOURCE -g $(INCLUDES)
 
 .SUFFIXES: .o .h .c .a
 
@@ -23,7 +23,7 @@ wmsubs.o: wm.h extern.h
 globals.o: wm.h extern.h
 
 xnwm: xnwm.o wmsubs.o globals.o
-	cc ${CFLAGS} -o xnwm xnwm.o wmsubs.o globals.o -lasan -lX11
+	cc ${CFLAGS} -o xnwm xnwm.o wmsubs.o globals.o -lX11
 
 profiled:
 	cc -p ${CFLAGS} -o profiled xnwm.c wmsubs.c globals.c -lX11
