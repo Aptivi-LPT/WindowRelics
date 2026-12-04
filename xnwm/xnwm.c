@@ -3,6 +3,7 @@
 #include <string.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/Xresource.h>
 
 #ifndef lint
 static char *rcsid_wmsubs_c = "$Header: xnwm.c,v 10.6 86/11/19 19:31:32 jg Rel $";
@@ -48,7 +49,7 @@ int canDoToMenu[] = {FALSE, TRUE, TRUE, FALSE,
 	TRUE, FALSE, TRUE, TRUE};
 /* "item" needs an extra entry at the end */
 Window item[] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
-int buttonFunc[3] = {default_right, default_middle, default_left};
+int buttonFunc[3] = {default_left, default_middle, default_right};
 int itemcount, itemWidth, itemHeight;
 int menuWidth, menuHeight, menuX, menuY;
 char code[] = "srmilzc";	/* button assignment codes for command line */
@@ -64,6 +65,7 @@ int popupSaved = FALSE;		/* True if a popup image is saved */
 int reverse;			/* whether to reverse the normal colors */
 int buttonGXfunc;		/* function to put up the button picture */
 
+extern XContext assoc_context;
 XWindowAttributes root_info;
 
 char *index();
@@ -84,14 +86,18 @@ main(argc, argv)
 	    /* If it's a ButtonRelease ignore; it's just left
 	       over from some old click */
 
-	    if (button.type == ButtonRelease) continue;
+	    if (button.type == ButtonRelease)
+	    {
+		if (popup) PopupRelease(button.xbutton.button);
+		continue;
+	    }
 	    Window w = (button.xbutton.subwindow != None) ? button.xbutton.subwindow : button.xbutton.window;
 
 	    /* If in background, raise menu or move back if just raised.
 	       If using popup windows, map the popup window.  Only do this
 	       as long as the button is not bound to Select */
 
-	    if (w == 0 && NonSelect(&button)) {
+	    if (w == root && NonSelect(&button)) {
 		if (popup) MapPopup(button.xbutton.x, button.xbutton.y);
 		else {
 		    if (raisedMenu) XMoveWindow(dpy, menu, menuX, menuY);
@@ -103,7 +109,7 @@ main(argc, argv)
 
 	    /* If in menu, do appropriate function */
 
-	    if (w == menu) {
+	    if (w == menu || IsMenuItem(w)) {
 		ProcessMenuFunction(&button);
 		if (popup) UnmapPopup();
 		continue;
@@ -116,6 +122,34 @@ main(argc, argv)
 		button.xbutton.button == Button3)
 	    	DoButtonFunc(&button, w);
 	}
+}
+
+PopupRelease(which)
+    int which;
+{
+    XWindowAttributes a;
+    Window child;
+    int i, x, y;
+
+    XGetWindowAttributes(dpy, menu, &a);
+    if (a.map_state != IsViewable) return;
+    QueryMouse(menu, &x, &y, &child);
+    UnmapPopup();
+    for (i = 0; i < itemcount; i++)
+        if (item[i] == child) {
+            lastMenuOp = i;
+            RunOperation(i, which);
+            break;
+        }
+}
+
+IsMenuItem(w)
+	Window w;
+{
+	int i = 0;
+	for (; i < itemcount; i++)
+		if (item[i] == w) return TRUE;
+	return FALSE;
 }
 
 SetUpEverything(argc, argv)
@@ -354,17 +388,17 @@ AssignButton(which, arg)
 	char *ch;
 
 	if (arg == '\0') {
-	    buttonFunc[which] = unassigned_button;
+	    buttonFunc[which - 1] = unassigned_button;
 	    return;
 	} else if (arg == 'p') {
-	    buttonFunc[which] = popup_button;
+	    buttonFunc[which - 1] = popup_button;
 	    return;
 	}
 	ch = index(code, arg);
 	if (ch == NULL) {
 	    errno = EDOM;
 	    perror ("xnwm:");
-	} else buttonFunc[which] = ch - code;
+	} else buttonFunc[which - 1] = ch - code;
 }
 
 Syntax()
@@ -399,7 +433,7 @@ OpenDisplay(display)
 	screen_width = root_info.width;
 
 	XSelectInput(dpy, root,
-		ButtonPress | ButtonRelease | StructureNotifyMask | FocusChangeMask);
+		ButtonPressMask | ButtonReleaseMask | StructureNotifyMask | FocusChangeMask);
 
 	unsigned long bp = BlackPixel(dpy, screen);
 	unsigned long wp = WhitePixel(dpy, screen);
@@ -579,6 +613,7 @@ SetUpMenu(location)
 		if (item[i] == None) Error ("Couldn't open item in SetUpMenu");
 		if (vertical) y += itemHeight;
 		else x += itemWidth;
+		XSelectInput(dpy, item[i], ExposureMask | ButtonPressMask | ButtonReleaseMask);
 	    }
 	    XMapSubwindows(dpy, menu);
 	    XMapWindow(dpy, menu);
@@ -638,7 +673,7 @@ GrabButtons()
 
 	for (i = 0; i < 3; i++) {
 	    if (buttonFunc[i] != unassigned_button) {
-		status = XGrabButton(dpy, i, mask, root,
+		status = XGrabButton(dpy, i + 1, mask, root,
 			False, ButtonPressMask|ButtonReleaseMask,
 			GrabModeAsync, GrabModeAsync, None,
 			wmCursor);
@@ -679,6 +714,15 @@ DoOperation(i, which)
 	if (!MatchUp(newbutton, which) || w != item[i]) return;
 
 	doingOp = TRUE;
+	RunOperation(i, which);
+}
+
+RunOperation(i, which)
+	int i, which;
+{
+	BEvent newbutton;
+	XWindowAttributes winfo;
+	Window w = root;
 
 	/* If the function needs a window, get one */
 
@@ -694,7 +738,7 @@ DoOperation(i, which)
 	        wmCursor,                           /* Cursor to display */
 	        CurrentTime                         /* Timestamp */
 	    );
-	    if (status  == None) Error ("Couldn't grab mouse in DoOperation");
+	    if (status != GrabSuccess) Error ("Couldn't grab mouse in DoOperation");
 	    GetButton(&newbutton);
 
 	    /* This should be the same button as was pushed to select
@@ -706,7 +750,7 @@ DoOperation(i, which)
 		return;
 	    }
 
-	    Window w = (newbutton.xbutton.subwindow != None) ? newbutton.xbutton.subwindow : newbutton.xbutton.window;
+	    w = (newbutton.xbutton.subwindow != None) ? newbutton.xbutton.subwindow : newbutton.xbutton.window;
 	    if (w == 0) w = root;
 	    QueryWindow(w, &winfo);
 	}
@@ -791,12 +835,13 @@ MapPopup(int x, int y)
 
 	if (!popupSaved) {	/* Create the items */
 	    XDestroySubwindows(dpy, menu);	/* Get rid of old items */
-	    x = y = -1;
+	    int iy = -1;
 	    for (i = 0; i < itemcount; i++) {
-		item[i] = XCreateSimpleWindow (dpy, menu, x, y, itemWidth, itemHeight, 1,
+		item[i] = XCreateSimpleWindow (dpy, menu, -1, iy, itemWidth, itemHeight, 1,
 			fgPixmap, bgPixmap);
 		if (item[i] == None) Error ("Couldn't open item in MapPopup");
-		y += itemHeight;
+		XSelectInput(dpy, item[i], ExposureMask | ButtonPressMask | ButtonReleaseMask);
+		iy += itemHeight;
 	    }
 	    XMapSubwindows(dpy, menu);
 	}
@@ -814,8 +859,6 @@ MapPopup(int x, int y)
 	else if (y + menuHeight > screen_height) {
 	    y = screen_height - menuHeight;
 	}
-
-	GC copyGC = DefaultGC(dpy, DefaultScreen(dpy));
 
 	if (freeze) {
 	    savex = x;
@@ -836,17 +879,7 @@ MapPopup(int x, int y)
 	XMoveWindow(dpy, menu, x, y);
 	XMapWindow(dpy, menu);
 
-	if (popupSaved) {
-	    XCopyArea(dpy, menuImage, menu, copyGC, 0, 0, menuWidth - 2, menuHeight - 2, 0, 0);
-	} else {
-	    for (i = 0; i < itemcount; i++) DisplayButton(i);
-
-	    menuImage = XCreatePixmap(dpy, menu, menuWidth - 2, menuHeight - 2, DefaultDepth(dpy, DefaultScreen(dpy)));
-	    if (menuImage == None) Error("Couldn't save menu in MapPopup");
-
-	    XCopyArea(dpy, menu, menuImage, copyGC, 0, 0, menuWidth - 2, menuHeight - 2, 0, 0);
-	}
-	XFreeGC(dpy, copyGC);
+	for (i = 0; i < itemcount; i++) DisplayButton(i);
 	QueryMouse(root, &x, &y, &w);
 	if (w != menu) UnmapPopup();
 }
@@ -873,23 +906,7 @@ UnmapPopup()
 	} else XUnmapWindow(dpy, menu);
 
 	/* Now set things up so we don't have to map everything next time */
-
-	if (!popupSaved) {
-	    if (menuImage != 0) {
-		XDestroySubwindows(dpy, menu);	/* Get rid of old items */
-		x = y = 0;
-		for (i = 0; i < itemcount; i++) {
-		    item[i] = XCreateWindow(dpy, menu, x, y, itemWidth, itemHeight,
-                                    0, 0, InputOnly, CopyFromParent, 0, NULL);
-		    if (item[i] == None) {
-			Error("Couldn't open item in UnmapPopup");
-		    }
-		    y += itemHeight;
-		}
-		XMapSubwindows(dpy, menu);
-		popupSaved = TRUE;
-	    }
-	}
+	XFreeGC(dpy, copy_gc);
 }
 
 /* Undo the popup menu caching.  We can't just test popupSaved, since
@@ -970,10 +987,8 @@ IconifyOrDeIconify(which, w, winfo)
 	if (w == root) return;
 
 	/* If we're trying to iconify an icon deiconify instead */
-	XWMHints *h = XGetWMHints(dpy, w);
-	int is_icon = (h->flags & StateHint) && h->initial_state == IconicState &&
-		      (h->flags & IconWindowHint);
-	if (is_icon) Deiconify(which, w, winfo);
+	XPointer data;
+	if (XFindContext(dpy, w, assoc_context, &data) == 0) Deiconify(which, w, winfo);
 	else Iconify(which, w, winfo);
 }
 
@@ -997,14 +1012,14 @@ Assign(which, w, winfo)
 	/* Now get rid of the old function assigned this button. But, don't
 	   deassign the popup window button! */
 
-	choice = buttonFunc[which];
+	choice = buttonFunc[which - 1];
 	if (choice == popup_button) return;
 
 	if (popup) UnsavePopup();	/* The saved popup menu is invalid */
 
 	if (choice >= 0) {
 	    XClearWindow(dpy, item[choice]);
-	    buttonFunc[which] = unassigned_button;
+	    buttonFunc[which - 1] = unassigned_button;
 	    DisplayButton(choice);
 	    cleared = TRUE;
 	}
@@ -1038,7 +1053,7 @@ Assign(which, w, winfo)
 
 	/* Now assign that function to the button */
 
-	buttonFunc[which] = i;
+	buttonFunc[which - 1] = i;
 
 	GC copy_gc;
 	XGCValues gcv;
@@ -1049,7 +1064,7 @@ Assign(which, w, winfo)
 
 	copy_gc = XCreateGC(dpy, root, GCFunction | GCPlaneMask | GCGraphicsExposures, &gcv);
 
-	XCopyArea(dpy, buttonPixmap[which], item[i], copy_gc,
+	XCopyArea(dpy, buttonPixmap[which - 1], item[i], copy_gc,
           	0, 0,                         /* src_x, src_y */
           	button_width, button_height,  /* width, height */
           	itemWidth - button_width - 3, 4);
@@ -1059,7 +1074,7 @@ Assign(which, w, winfo)
 			False, ButtonPressMask|ButtonReleaseMask,
 			GrabModeAsync, GrabModeAsync, None,
 			wmCursor);
-		if (status == 0) Error ("Couldn't grab button in Assign");
+		if (status != GrabSuccess) Error ("Couldn't grab button in Assign");
 	}
 	XFreeGC(dpy, copy_gc);
 }
@@ -1081,67 +1096,52 @@ int GetEvent(event)
 
 	/* If it's in the base window, no trouble */
 
-	if (event->xany.window == root) {
-	    if (event->type == FocusChangeMask) {
-		if (fce->detail == EnterWindowMask && fce->window == 0) {
-		    FocusOn(root);
-		    FrameFocus();
-		}
-		return FALSE;
-
-	    } else if (event->type == StructureNotifyMask) {
-		FrameFocus();	/* The background has changed */
-		return FALSE;
-	    }
-
-	    be->state &= 0xff;	/* mask out state of shift keys */
+	if (event->type == Expose && IsMenuItem(ee->window)) {
+	    RefreshMenu(ee->window);
+	    return FALSE;
+	}
+	if (event->type == ButtonPress || event->type == ButtonRelease) {
+	    be->state &= 0xff;
 	    return TRUE;
 	}
-
-	/* Is it the menu window? */
-
-	if (event->xany.window == menu) {
-	    if (event->type == ExposureMask) {
-		if (ee->window != 0) RefreshMenu(ee->window);
-		return FALSE;
-	    }
-	    if (event->type == LeaveWindowMask) {
-		if (lwe->window == 0 && !doingOp) UnmapPopup();
-		return FALSE;
-	    }
+	if (event->xany.window == root) {
+	    if (event->type == ConfigureNotify) FrameFocus();
+	    return FALSE;
 	}
+	if (event->xany.window == menu) {
+	    if (event->type == LeaveNotify && lwe->detail != NotifyInferior && !doingOp) UnmapPopup();
+	    return FALSE;
+	}
+	if (event->type == NoExpose || event->type == GraphicsExpose || event->type == MappingNotify)
+	    return FALSE;
 
 	/* Let's see if it's in an icon */
 
-	QueryWindow(event->xany.window, &winfo);
-	XWMHints *h = XGetWMHints(dpy, event->xany.window);
-	int is_icon = (h->flags & StateHint) && h->initial_state == IconicState &&
-		      (h->flags & IconWindowHint);
-	if (!is_icon) return FALSE;	/* Nope -- nothing */
-
-	if (event->type == StructureNotifyMask) return FALSE;
-
-	status = XFetchName(dpy, h->icon_window, &iconName);
-	if (status == 0 || iconName == NULL) status = XGetIconName(dpy, event->xany.window, &iconName);
-	if (status == 0) Error ("Couldn't fetch name in GetButton");
-
-	if (event->type == ExposureMask) {	/* Just refresh the icon */
-	    XClearWindow(dpy, ee->window);
-	    if (iconName != NULL && iconName[0] != '\0') {
-		XGCValues gcv;
-		gcv.font = iconfont->fid;
-		gcv.foreground = fgColor;
-		gcv.background = bgColor;
-
-		GC gc = XCreateGC(dpy, ee->window, GCFont | GCForeground | GCBackground, &gcv);
-
-		int y_pos = 4 + iconfont->ascent;
-		XDrawImageString(dpy, ee->window, gc, 4, y_pos, iconName, strlen(iconName));
-
-		XFreeGC(dpy, gc);
-	    }
-	} else EditIconName((XKeyPressedEvent *)be, iconName);
-	if (iconName) free(iconName);
+	XPointer data;
+	if (XFindContext(dpy, event->xany.window, assoc_context, &data) != 0)
+	return FALSE;
+	if (event->type != Expose && event->type != KeyPress)
+	return FALSE;
+	
+	iconName = NULL;
+	if (!XGetIconName(dpy, (Window)data, &iconName) || !iconName)
+	XFetchName(dpy, (Window)data, &iconName);
+	char *name = strdup(iconName ? iconName : "");
+	if (iconName) XFree(iconName);
+	
+	if (event->type == KeyPress) {
+	EditIconName((XKeyPressedEvent *)be, name);  /* takes ownership */
+	return FALSE;
+	}
+	XClearWindow(dpy, ee->window);
+	GC gc = XCreateGC(dpy, ee->window, 0, NULL);
+	XSetFont(dpy, gc, iconfont->fid);
+	XSetForeground(dpy, gc, fgColor);
+	XSetBackground(dpy, gc, bgColor);
+	XDrawImageString(dpy, ee->window, gc, 4, 4 + iconfont->ascent,
+			name, strlen(name));
+	XFreeGC(dpy, gc);
+	free(name);
 	return FALSE;
 }
 

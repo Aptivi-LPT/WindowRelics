@@ -7,11 +7,7 @@
 #define TRUE 1
 #define FALSE 0
 
-typedef union {
-       int type;
-       XKeyEvent xkey;
-       XButtonEvent xbutton;
-} BEvent;
+typedef XEvent BEvent;
 
 #define MatchUp(e,w) ((e).type == ButtonRelease && (e).xbutton.button == (w))
 #define MatchDown(e,w) ((e).type == ButtonPress && (e).xbutton.button == (w))

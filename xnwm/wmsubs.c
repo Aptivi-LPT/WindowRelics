@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/Xresource.h>
 
 #include "cursors/icon.cursor"
 #include "cursors/xterm.cursor"
@@ -30,6 +31,7 @@ Window oldfocus;
 
 InitializeWm()
 {
+	assoc_context = XUniqueContext();
 	SetUpSizeWindow();
 	SetUpBox();
 	StoreWmCursors();
@@ -526,7 +528,7 @@ FillinSize(hsize, vsize)
 
 	gc = XCreateGC(dpy, sizeWin, GCFont | GCForeground | GCBackground, &gcv);
 
-	XDrawImageString(dpy, sizeWin, gc, 1, 1 + sizefont->ascent, sizeText, strlen(sizeText));
+	XDrawImageString(dpy, sizeWin, gc, 1, 1 + sizefont->ascent, sizeText, 7);
 
 	XFreeGC(dpy, gc);
 }
@@ -619,7 +621,7 @@ Iconify(which, w, winfo)
 
 	status = XGrabPointer(dpy, root, False, ButtonPressMask | ButtonReleaseMask,
                       GrabModeAsync, GrabModeAsync, None, iconCursor, CurrentTime);
-	if (status == 0) Error("Couldn't grab mouse in Iconify");
+	if (status != GrabSuccess) Error("Couldn't grab mouse in Iconify");
 
 	/* Then wait for the upbutton; if it doesn't occur abort */
 
@@ -632,7 +634,11 @@ Iconify(which, w, winfo)
 	   if not, figure out the size */
 
 	XWMHints *wmhints = XGetWMHints(dpy, w);
-	if (wmhints != NULL && (wmhints->flags & IconWindowHint) && wmhints->icon_window != None) {
+	XPointer owner;
+	if (wmhints != NULL && (wmhints->flags & IconWindowHint) &&
+	wmhints->icon_window != None &&
+	XFindContext(dpy, wmhints->icon_window, assoc_context, &owner) == 0 &&
+	(Window)owner == w) {
 	    icon = wmhints->icon_window;
 	}
 	if (icon == None) {
@@ -655,6 +661,7 @@ Iconify(which, w, winfo)
 	    downx = newbutton.xbutton.x;
 	    downy = newbutton.xbutton.y;
 	}
+	XFree(wmhints);
 
 	/* Center the icon on the new cursor position */
 
@@ -694,6 +701,7 @@ Iconify(which, w, winfo)
 
 	if (popup) UnmapPopup();
 
+	XSaveContext(dpy, icon, assoc_context, (XPointer)w);
 	XMapWindow(dpy, icon);
 	XUnmapWindow(dpy, w);
 	
@@ -902,9 +910,9 @@ EditIconName(be, name)
 	XWarpPointer(dpy, None, w, 0, 0, 0, 0, (size+8) >> 1, iconHeight >> 1);
 	FrameFocus();		/* Redraw frame */
 	XPointer data;
-	if (XFindContext(dpy, w, assoc_context, &data) != 0) return;
-	Window main_win = (Window)data;
-	XSetIconName(dpy, main_win, name);
+	if (XFindContext(dpy, w, assoc_context, &data) == 0)
+	    XSetIconName(dpy, (Window)data, name);
+	free(name);
 
 	/* Don't redraw the text yet; the expose event will cause that */
 }
